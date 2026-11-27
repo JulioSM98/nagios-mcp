@@ -37,7 +37,30 @@ ca_cert_path: "path_to_your_ssl_cert" # if the url is https, otherwise leave it 
 ### Starting the SSE server
 
 - The mcp server by default runs on STDIO transport. If you do not require SSE transport, you can skip this section.
+- SSE is retained for clients that support the legacy SSE transport. For OpenCode V2 remote connections, use Streamable HTTP below.
 - Command: `uvx nagios-mcp --config NAGIOS_CONFIG_FILE --transport sse --host localhost --port 8000`
+
+### Starting the Streamable HTTP server (OpenCode V2)
+
+OpenCode V2 remote MCP servers use the Streamable HTTP transport. Start this server with:
+
+```sh
+uv sync
+uv run python -m nagios_mcp --config NAGIOS_CONFIG_FILE --transport streamable-http --host 127.0.0.1 --port 8000
+```
+
+When a release containing Streamable HTTP support is published, the equivalent command is `uvx nagios-mcp --config NAGIOS_CONFIG_FILE --transport streamable-http --host 127.0.0.1 --port 8000`.
+
+The MCP endpoint is `http://127.0.0.1:8000/mcp`. To add it to OpenCode V2, run:
+
+```sh
+opencode mcp add nagios --url http://127.0.0.1:8000/mcp
+opencode mcp list
+```
+
+For Docker Compose, `docker compose up --build -d` starts the Streamable HTTP endpoint on `http://127.0.0.1:8000/mcp`. Set `NAGIOS_MCP_PORT` to change the host port, for example `NAGIOS_MCP_PORT=8001 docker compose up --build -d`.
+
+The HTTP endpoint does not provide client authentication. Keep it bound to localhost or put it behind an authenticated, TLS-protected proxy before allowing access from other machines.
 
 ### For Claude Desktop
 
