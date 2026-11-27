@@ -1,19 +1,21 @@
 import argparse
 import json
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 import mcp.types as types
 import uvicorn
 import yaml
 from mcp.server import NotificationOptions, Server
-from mcp.server.models import InitializationOptions
 from mcp.server.sse import SseServerTransport
 from mcp.server.stdio import stdio_server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.routing import Mount, Route
+from starlette.types import Receive, Scope, Send
 
 from .tools import (
     get_alerts,
@@ -40,9 +42,6 @@ from .tools.utils import initialize_nagios_config
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("nagios-mcp-server")
-
-# Create the server instance
-server = Server("nagios-mcp-server")
 
 def load_config(config_path: str) -> Dict[str, Any]:
     """Load configuration from JSON or YAML file"""
@@ -72,36 +71,48 @@ def validate_config(config: Dict[str, Any]) -> None:
     if missing_keys:
         raise ValueError(f"Missing required configuration keys: {missing_keys}")
 
-@server.list_tools()
-async def handle_list_tools() -> List[types.Tool]:
+async def handle_list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
     """List available Nagios MCP Tools"""
     logging.info("Listing available tools")
-    return [
-        get_host_status,
-        get_service_status,
-        get_alerts,
-        get_nagios_process_info,
-        get_hosts_in_group_status,
-        get_services_in_group_status,
-        get_services_on_host_in_group_status,
-        get_overall_health_summary,
-        get_unhandled_problems,
-        get_object_list_config,
-        get_single_object_config,
-        get_host_dependencies,
-        get_service_dependencies,
-        get_contacts_for_object,
-        get_comments,
-        get_comment_by_id,
-        get_downtimes,
-    ]
+    return types.ListToolsResult(
+        tools=[
+            get_host_status,
+            get_service_status,
+            get_alerts,
+            get_nagios_process_info,
+            get_hosts_in_group_status,
+            get_services_in_group_status,
+            get_services_on_host_in_group_status,
+            get_overall_health_summary,
+            get_unhandled_problems,
+            get_object_list_config,
+            get_single_object_config,
+            get_host_dependencies,
+            get_service_dependencies,
+            get_contacts_for_object,
+            get_comments,
+            get_comment_by_id,
+            get_downtimes,
+        ]
+    )
 
 
-@server.call_tool()
-async def handle_call_tool(name: str, arguments: dict):
+async def handle_call_tool(
+    _ctx: Any, params: types.CallToolRequestParams
+) -> types.CallToolResult:
     """Handle tool calls"""
-    logger.info(f"Calling tool: {name} with arguments: {arguments}")
-    return handle_tool_calls(name, arguments)
+    arguments = params.arguments or {}
+    logger.info("Calling tool: %s with arguments: %s", params.name, arguments)
+    return types.CallToolResult(content=handle_tool_calls(params.name, arguments))
+
+
+# Create the server instance with the SDK's request handlers.
+server = Server(
+    "nagios",
+    version="0.1.0",
+    on_list_tools=handle_list_tools,
+    on_call_tool=handle_call_tool,
+)
 
 
 async def run_stdio():
@@ -111,13 +122,9 @@ async def run_stdio():
         await server.run(
             read_stream,
             write_stream,
-            InitializationOptions(
-                server_name="nagios",
-                server_version="0.1.0",
-                capabilities=server.get_capabilities(
-                    notification_options=NotificationOptions(),
-                    experimental_capabilities={},
-                ),
+            server.create_initialization_options(
+                notification_options=NotificationOptions(),
+                experimental_capabilities={},
             ),
         )
 
@@ -137,13 +144,9 @@ async def run_sse(host: str = "localhost", port: int = 8000):
             await server.run(
                 read_stream,
                 write_stream,
-                InitializationOptions(
-                    server_name="nagios",
-                    server_version="0.1.0",
-                    capabilities=server.get_capabilities(
-                        notification_options=NotificationOptions(),
-                        experimental_capabilities={},
-                    ),
+                server.create_initialization_options(
+                    notification_options=NotificationOptions(),
+                    experimental_capabilities={},
                 ),
             )
         # returning empty response to avoid NoneType error
@@ -168,6 +171,36 @@ async def run_sse(host: str = "localhost", port: int = 8000):
     await server_instance.serve()
 
 
+async def run_streamable_http(host: str = "localhost", port: int = 8000):
+    """Run the server with the Streamable HTTP transport."""
+    session_manager = StreamableHTTPSessionManager(app=server)
+
+    async def handle_streamable_http(
+        scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        await session_manager.handle_request(scope, receive, send)
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette):
+        async with session_manager.run():
+            yield
+
+    app = Starlette(
+        routes=[Mount("/mcp", app=handle_streamable_http)],
+        lifespan=lifespan,
+    )
+
+    logging.info(
+        "Server running with Streamable HTTP transport on http://%s:%s/mcp",
+        host,
+        port,
+    )
+
+    config = uvicorn.Config(app=app, host=host, port=port, log_level="info")
+    server_instance = uvicorn.Server(config)
+    await server_instance.serve()
+
+
 async def main():
     """Main entrypoint"""
     parser = argparse.ArgumentParser(description="Nagios MCP Server")
@@ -181,7 +214,7 @@ async def main():
         "--transport",
         "-t",
         type=str,
-        choices=["stdio", "sse"],
+        choices=["stdio", "sse", "streamable-http"],
         default="stdio",
         help="Transport method to use (default: stdio)",
     )
@@ -189,13 +222,13 @@ async def main():
         "--host",
         type=str,
         default="localhost",
-        help="Host to bind to for SSE transport (default: localhost)",
+        help="Host to bind to for HTTP transports (default: localhost)",
     )
     parser.add_argument(
         "--port",
         type=int,
         default=8000,
-        help="Port to bind to for SSE transport (default: 8000)",
+        help="Port to bind to for HTTP transports (default: 8000)",
     )
 
     args = parser.parse_args()
@@ -222,5 +255,7 @@ async def main():
 
     if args.transport == "sse":
         await run_sse(args.host, args.port)
+    elif args.transport == "streamable-http":
+        await run_streamable_http(args.host, args.port)
     else:
         await run_stdio()
