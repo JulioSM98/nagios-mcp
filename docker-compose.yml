@@ -1,0 +1,9 @@
+services:
+  nagios-mcp:
+    build: .
+    container_name: nagios-mcp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${NAGIOS_MCP_PORT:-8000}:8000"
+    volumes:
+      - "./nagios_config.yaml:/app/nagios_config.yaml:ro"
