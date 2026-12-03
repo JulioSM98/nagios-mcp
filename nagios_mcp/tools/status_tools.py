@@ -3,6 +3,42 @@ from typing import Dict, List, Optional
 
 from .utils import make_request
 
+# Fields kept for each entry of a host/service *list* response. Nagios returns
+# ~40 fields per object; with large installations the full list exceeds the
+# MCP clients' 1 MiB SSE event limit. Single-object queries keep every field.
+LIST_FIELDS = (
+    "status",
+    "state_type",
+    "plugin_output",
+    "last_check",
+    "last_state_change",
+    "current_attempt",
+    "max_attempts",
+    "problem_has_been_acknowledged",
+    "scheduled_downtime_depth",
+    "is_flapping",
+)
+
+
+def _compact(entry: Dict) -> Dict:
+    """Keep only the summary fields of a host or service status entry."""
+    return {k: entry[k] for k in LIST_FIELDS if k in entry}
+
+
+def _compact_host_list(hostlist: Optional[Dict]) -> Optional[Dict]:
+    if not hostlist:
+        return hostlist
+    return {host: _compact(data) for host, data in hostlist.items()}
+
+
+def _compact_service_list(servicelist: Optional[Dict]) -> Optional[Dict]:
+    if not servicelist:
+        return servicelist
+    return {
+        host: {svc: _compact(data) for svc, data in services.items()}
+        for host, services in servicelist.items()
+    }
+
 
 def get_host_status_fn(
     host_name: Optional[str] = None,
@@ -37,7 +73,7 @@ def get_host_status_fn(
     if data:
         if host_name:
             return data.get("host")
-        return data.get("hostlist")
+        return _compact_host_list(data.get("hostlist"))
     return None
 
 
@@ -83,7 +119,7 @@ def get_service_status_fn(
     if data:
         if host_name and service_description:
             return data.get("service")
-        return data.get("servicelist")
+        return _compact_service_list(data.get("servicelist"))
     return None
 
 
@@ -174,11 +210,14 @@ def get_overall_health_summary_fn() -> Dict:
     """
     summary = {"host_counts": None, "service_counts": None}
     host_data = make_request("statusjson.cgi", params={"query": "hostcount"})
+    # Nagios Core returns the counters under "count" (e.g. {"count": {"up": 10, ...}})
     if host_data:
-        summary["host_counts"] = host_data.get("hostcount")
+        summary["host_counts"] = host_data.get("count", host_data.get("hostcount"))
     service_data = make_request("statusjson.cgi", params={"query": "servicecount"})
     if service_data:
-        summary["service_counts"] = service_data.get("servicecount")
+        summary["service_counts"] = service_data.get(
+            "count", service_data.get("servicecount")
+        )
     return summary
 
 
@@ -210,7 +249,7 @@ def get_unhandled_problems_fn(problem_type: str = "all") -> Dict:
             for hostname, s_dict in services.items():
                 for service_desc, s_data in s_dict.items():
                     if (
-                        s_data.get("problem_has_been_acknowledged")
+                        not s_data.get("problem_has_been_acknowledged")
                         and s_data.get("scheduled_downtime_depth", 0) == 0
                     ):
                         unhandled["services"].append({hostname: {service_desc: s_data}})
