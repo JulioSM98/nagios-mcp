@@ -11,11 +11,13 @@ import yaml
 from mcp.server import NotificationOptions, Server
 from mcp.server.sse import SseServerTransport
 from mcp.server.stdio import stdio_server
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.streamable_http_manager import (
+    StreamableHTTPASGIApp,
+    StreamableHTTPSessionManager,
+)
 from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.routing import Mount, Route
-from starlette.types import Receive, Scope, Send
 
 from .tools import (
     get_alerts,
@@ -175,18 +177,16 @@ async def run_streamable_http(host: str = "localhost", port: int = 8000):
     """Run the server with the Streamable HTTP transport."""
     session_manager = StreamableHTTPSessionManager(app=server)
 
-    async def handle_streamable_http(
-        scope: Scope, receive: Receive, send: Send
-    ) -> None:
-        await session_manager.handle_request(scope, receive, send)
-
     @asynccontextmanager
     async def lifespan(app: Starlette):
         async with session_manager.run():
             yield
 
+    # Use an exact Route (not Mount) so `/mcp` is served directly instead of
+    # answering with a 307 redirect to `/mcp/`, which proxies/gateways such as
+    # agentgateway do not follow. A class instance is treated as a raw ASGI app.
     app = Starlette(
-        routes=[Mount("/mcp", app=handle_streamable_http)],
+        routes=[Route("/mcp", endpoint=StreamableHTTPASGIApp(session_manager))],
         lifespan=lifespan,
     )
 
