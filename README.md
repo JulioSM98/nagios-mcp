@@ -221,6 +221,10 @@ The HTTP endpoint does not provide client authentication. Keep it bound to local
 | `get_comment_by_id`                    | Retrieves comments for the given comment id.                                               |
 | `get_downtimes`                        | Retrieves the information for the downtimes in the Nagios Host Process.                    |
 | `get_nagios_process_info`              | Returns the information for the Nagios process. (Alias for get_program_status function)    |
+| `get_alert_history`                    | Alert history (host/service alerts) in a time range, from `archivejson.cgi`.               |
+| `get_state_changes`                    | State timeline of a single host or service, from `archivejson.cgi`.                        |
+| `get_notification_history`             | Notifications sent (contact, method, type) in a time range, from `archivejson.cgi`.        |
+| `get_availability`                     | Time and % spent in each state for hosts/services/groups, from `archivejson.cgi`.          |
 
 - Currently all the tools use GET requests. Other useful tools and tools requiring POST requests will be added soon.
 
@@ -229,3 +233,4 @@ The HTTP endpoint does not provide client authentication. Keep it bound to local
 - Nagios Core web-client is typically hosted on `http://YOUR_HOST/nagios/`
 - The MCP server reads the details about the processes and services using the CGI binaries, they can be found in the `cgi-bin` or `sbin` sub-directory in your Nagios main directory.
 - The Status Tools and Config Tools use the `cgi-bin/statusjson.cgi` and `cgi-bin/objectjson.cgi` files respectively for retrieving the information.
+- The History Tools use `cgi-bin/archivejson.cgi`, which reads the Nagios event logs (including rotated archives). They return event history (alerts, state changes, notifications, availability), not metric time series. Time ranges default to the last 24h (alerts/notifications) or 7 days (state changes/availability) and accept ISO 8601 or epoch `start_time`/`end_time`; returned times are UTC.
