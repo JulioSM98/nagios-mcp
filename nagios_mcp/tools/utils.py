@@ -47,7 +47,9 @@ def _check_config():
             "Make sure to run the server with a valid config file."
         )
 
-def make_request(cgi_script: str, params: Optional[Dict] = None) -> Optional[Dict]:
+def make_request(
+    cgi_script: str, params: Optional[Dict] = None, timeout: int = 15
+) -> Optional[Dict]:
     """
     Helper function to make requests to Nagios Core CGI
     """
@@ -63,7 +65,7 @@ def make_request(cgi_script: str, params: Optional[Dict] = None) -> Optional[Dic
 
     url = f"{cgi_url}{cgi_script}"
     try:
-        response = session.get(url, params=params, timeout=15)
+        response = session.get(url, params=params, timeout=timeout)
         response.raise_for_status()  # For HTTP errors
         response_json = response.json()
 
