@@ -3,6 +3,12 @@ from typing import List
 
 import mcp.types as types
 
+from .archive_tools import (
+    get_alert_history_fn,
+    get_availability_fn,
+    get_notification_history_fn,
+    get_state_changes_fn,
+)
 from .config_tools import (
     get_comment_by_id_fn,
     get_comments_fn,
@@ -338,6 +344,172 @@ get_downtimes = types.Tool(
 )
 
 
+# -----------------------------------------------------------------------------
+#                          HISTORY TOOLS (archivejson.cgi)
+# -----------------------------------------------------------------------------
+
+_TIME_RANGE_PROPS = {
+    "hours_back": {
+        "type": "number",
+        "description": "How many hours back from `end_time` (or now) to search. "
+        "Ignored if `start_time` is given.",
+    },
+    "start_time": {
+        "type": "string",
+        "description": "Range start as ISO 8601 (e.g. '2026-11-13T08:00:00-03:00'; "
+        "no offset = UTC) or epoch seconds.",
+    },
+    "end_time": {
+        "type": "string",
+        "description": "Range end as ISO 8601 or epoch seconds. Defaults to now.",
+    },
+}
+
+_LIMIT_PROP = {
+    "limit": {
+        "type": "integer",
+        "description": "Max entries to return (most recent ones, max 1000).",
+        "default": 100,
+    }
+}
+
+_STATE_TYPES_PROP = {
+    "state_types": {
+        "type": "array",
+        "items": {"type": "string", "enum": ["hard", "soft"]},
+        "description": "Only include these state types.",
+    }
+}
+
+get_alert_history = types.Tool(
+    name="get_alert_history",
+    description="Alert history from the Nagios logs (archivejson.cgi): every host/service "
+    "state alert in a time range, with time (UTC), state, state type and plugin output. "
+    "Returns the most recent `limit` alerts plus the total count. Default range: last 24h. "
+    "Event history only, not metric time series.",
+    inputSchema={
+        "type": "object",
+        "properties": {
+            "host_name": {"type": "string", "description": "Filter by host"},
+            "service_description": {
+                "type": "string",
+                "description": "Filter by service (requires `host_name`)",
+            },
+            "hostgroup": {"type": "string", "description": "Filter by host group"},
+            "servicegroup": {
+                "type": "string",
+                "description": "Filter by service group",
+            },
+            "object_types": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["host", "service"]},
+                "description": "Only host alerts, service alerts, or both",
+            },
+            "states": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Only these states: up, down, unreachable, ok, warning, "
+                "critical, unknown",
+            },
+            **_STATE_TYPES_PROP,
+            **_TIME_RANGE_PROPS,
+            **_LIMIT_PROP,
+        },
+    },
+)
+
+get_state_changes = types.Tool(
+    name="get_state_changes",
+    description="State timeline of a single host or service from the Nagios logs "
+    "(archivejson.cgi). Includes the initial state and the daily state snapshot Nagios "
+    "logs on rotation, whose plugin output (e.g. memory/disk usage) gives a rough daily "
+    "trend. Default range: last 7 days.",
+    inputSchema={
+        "type": "object",
+        "properties": {
+            "host_name": {"type": "string", "description": "The host"},
+            "service_description": {
+                "type": "string",
+                "description": "The service. Omit to get the host timeline.",
+            },
+            **_STATE_TYPES_PROP,
+            **_TIME_RANGE_PROPS,
+            **_LIMIT_PROP,
+        },
+        "required": ["host_name"],
+    },
+)
+
+get_notification_history = types.Tool(
+    name="get_notification_history",
+    description="Notifications sent by Nagios (archivejson.cgi): time (UTC), object, "
+    "contact notified, notification type and method. Returns the most recent `limit` "
+    "entries plus the total count. Default range: last 24h.",
+    inputSchema={
+        "type": "object",
+        "properties": {
+            "host_name": {"type": "string", "description": "Filter by host"},
+            "service_description": {
+                "type": "string",
+                "description": "Filter by service (requires `host_name`)",
+            },
+            "hostgroup": {"type": "string", "description": "Filter by host group"},
+            "servicegroup": {
+                "type": "string",
+                "description": "Filter by service group",
+            },
+            "contact_name": {"type": "string", "description": "Filter by contact"},
+            "contactgroup": {
+                "type": "string",
+                "description": "Filter by contact group",
+            },
+            **_TIME_RANGE_PROPS,
+            **_LIMIT_PROP,
+        },
+    },
+)
+
+get_availability = types.Tool(
+    name="get_availability",
+    description="Availability report (archivejson.cgi): seconds and percentage of time "
+    "each host/service spent in every state over a range. Default range: last 7 days.",
+    inputSchema={
+        "type": "object",
+        "properties": {
+            "object_type": {
+                "type": "string",
+                "enum": ["hosts", "hostgroups", "services", "servicegroups"],
+                "description": "What to report on",
+                "default": "services",
+            },
+            "host_name": {"type": "string", "description": "Host to report on"},
+            "service_description": {
+                "type": "string",
+                "description": "Service to report on (with or without `host_name`)",
+            },
+            "hostgroup": {
+                "type": "string",
+                "description": "Host group (required for object_type 'hostgroups')",
+            },
+            "servicegroup": {
+                "type": "string",
+                "description": "Service group (required for object_type 'servicegroups')",
+            },
+            **_STATE_TYPES_PROP,
+            **_TIME_RANGE_PROPS,
+        },
+    },
+)
+
+
+def _time_args(arguments: dict) -> dict:
+    return {
+        "hours_back": arguments.get("hours_back"),
+        "start_time": arguments.get("start_time"),
+        "end_time": arguments.get("end_time"),
+    }
+
+
 def handle_tool_calls(tool_name: str, arguments: dict) -> List[types.TextContent]:
     """Handle tool execution requests"""
     try:
@@ -569,6 +741,57 @@ def handle_tool_calls(tool_name: str, arguments: dict) -> List[types.TextContent
             else:
                 output = get_downtimes_fn(host_name, service_description, active_only)
 
+            return [types.TextContent(type="text", text=str(output))]
+
+        elif tool_name == "get_alert_history":
+            output = get_alert_history_fn(
+                host_name=arguments.get("host_name"),
+                service_description=arguments.get("service_description"),
+                hostgroup=arguments.get("hostgroup"),
+                servicegroup=arguments.get("servicegroup"),
+                object_types=arguments.get("object_types"),
+                states=arguments.get("states"),
+                state_types=arguments.get("state_types"),
+                limit=arguments.get("limit", 100),
+                **_time_args(arguments),
+            )
+            return [types.TextContent(type="text", text=str(output))]
+
+        elif tool_name == "get_state_changes":
+            if "host_name" not in arguments:
+                raise ValueError("Missing `host_name` argument.")
+            output = get_state_changes_fn(
+                host_name=arguments["host_name"],
+                service_description=arguments.get("service_description"),
+                state_types=arguments.get("state_types"),
+                limit=arguments.get("limit", 100),
+                **_time_args(arguments),
+            )
+            return [types.TextContent(type="text", text=str(output))]
+
+        elif tool_name == "get_notification_history":
+            output = get_notification_history_fn(
+                host_name=arguments.get("host_name"),
+                service_description=arguments.get("service_description"),
+                hostgroup=arguments.get("hostgroup"),
+                servicegroup=arguments.get("servicegroup"),
+                contact_name=arguments.get("contact_name"),
+                contactgroup=arguments.get("contactgroup"),
+                limit=arguments.get("limit", 100),
+                **_time_args(arguments),
+            )
+            return [types.TextContent(type="text", text=str(output))]
+
+        elif tool_name == "get_availability":
+            output = get_availability_fn(
+                object_type=arguments.get("object_type", "services"),
+                host_name=arguments.get("host_name"),
+                service_description=arguments.get("service_description"),
+                hostgroup=arguments.get("hostgroup"),
+                servicegroup=arguments.get("servicegroup"),
+                state_types=arguments.get("state_types"),
+                **_time_args(arguments),
+            )
             return [types.TextContent(type="text", text=str(output))]
 
         else:

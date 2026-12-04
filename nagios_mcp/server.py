@@ -20,7 +20,11 @@ from starlette.responses import Response
 from starlette.routing import Mount, Route
 
 from .tools import (
+    get_alert_history,
     get_alerts,
+    get_availability,
+    get_notification_history,
+    get_state_changes,
     get_comment_by_id,
     get_comments,
     get_contacts_for_object,
@@ -95,6 +99,10 @@ async def handle_list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
             get_comments,
             get_comment_by_id,
             get_downtimes,
+            get_alert_history,
+            get_state_changes,
+            get_notification_history,
+            get_availability,
         ]
     )
 

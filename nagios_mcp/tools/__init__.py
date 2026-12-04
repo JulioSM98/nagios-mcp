@@ -1,5 +1,9 @@
 from .tools import (
+    get_alert_history,
     get_alerts,
+    get_availability,
+    get_notification_history,
+    get_state_changes,
     get_comment_by_id,
     get_comments,
     get_contacts_for_object,
@@ -39,5 +43,10 @@ __all__ = [
     "get_comments",
     "get_comment_by_id",
     "get_downtimes",
+    # HISTORY TOOLS
+    "get_alert_history",
+    "get_state_changes",
+    "get_notification_history",
+    "get_availability",
     "handle_tool_calls",
 ]
